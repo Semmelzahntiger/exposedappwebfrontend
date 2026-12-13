@@ -46,7 +46,7 @@ export function getRefreshAccessTokenUrl() {
     return getAuthUrl() + "/get-access-token";
 }
 export function getTikTokStreamUrl(roomId: string, postId: string) {
-    return getServerUrl() + "/stream/tiktok/" + roomId + "/" + postId;
+    return getServerUrl() + "/api/stream/tiktok/" + roomId + "/" + postId;
 }
 
 // OAuth

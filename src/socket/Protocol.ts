@@ -174,6 +174,8 @@ export type DenyChangeRoomMessage = Message<"denied_change_room_settings"> & {
     error: string;
 }
 export type StartedGameMessage = Message<"started_game"> & {
+    ownUUID: UUID;
+    ownUsername: string;
     participants: Participant[];
 }
 export type DenyStartGame = Message<"denied_start_game"> & {

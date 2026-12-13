@@ -1,44 +1,24 @@
-import {useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {useNavigate} from "react-router-dom";
+import {Dialog} from "radix-ui";
 import GradientBorder from "react-gradient-borders";
 import "../App.css";
 import {useNotification} from "../data/NotificationContext.ts";
+import {useGameData} from "../data/GameDataContext.ts";
+import {addListener, getConnection} from "../socket/WebSocketConnection.ts";
 import {RoundMedia} from "../components/media/RoundMedia.tsx";
-import {MediaDebugMenu} from "../components/media/MediaDebugMenu.tsx";
-import {PREVIEW_ITEMS} from "../components/media/mockMedia.ts";
-import type {MediaItem} from "../socket/Protocol.ts";
+import {AnimatedScore} from "../components/AnimatedScore.tsx";
 
 const iconStyle = {fontFamily: "'Material Symbols Rounded Variable', sans-serif", fontVariantLigatures: "normal"} as const;
 
 const OWN_COLOR = "#22c55e";     // green
 const DEFAULT_COLOR = "#b9a7ff"; // purple
 
-// ---- Mock round info. Replace with live values (settings.rounds, NextRoundMessage.roundTimeInSeconds). ----
-const MOCK_ROUND = 1;
-const MOCK_TOTAL_ROUNDS = 30;
-const MOCK_ROUND_TIME = 30; // seconds
-
 function formatTime(seconds: number): string {
     const m = Math.floor(seconds / 60);
     const s = seconds % 60;
     return `${m}:${String(s).padStart(2, "0")}`;
 }
-
-type GamePlayer = {
-    uuid: string;
-    username: string;
-    score: number;
-};
-
-// ---- Mock game data. Replace with live socket state (players from the room,
-//      scores from game_score_state / UpdateGameScoreStateMessage). ----
-const MOCK_OWN_UUID = "11111111-1111-1111-1111-111111111111";
-const MOCK_PLAYERS: GamePlayer[] = [
-    {uuid: "11111111-1111-1111-1111-111111111111", username: "you_are_host", score: 30},
-    {uuid: "22222222-2222-2222-2222-222222222222", username: "alice", score: 50},
-    {uuid: "33333333-3333-3333-3333-333333333333", username: "bob", score: 20},
-    {uuid: "44444444-4444-4444-4444-444444444444", username: "charlie", score: 40},
-];
 
 const gradientProps = {
     colors: ["#8b6dff", "#b9a7ff"] as [string, string],
@@ -54,36 +34,84 @@ const gradientProps = {
 export function Game(): React.JSX.Element {
     const navigate = useNavigate();
     const {push} = useNotification();
+    const {roomState, participants, ownUUID, round, scoreState, gameOver} = useGameData();
 
-    const [players] = useState<GamePlayer[]>(MOCK_PLAYERS);
-    const ownUUID = MOCK_OWN_UUID;
+    const totalRounds = roomState?.settings.rounds ?? 0;
+    const roundNumber = round?.roundNumber ?? 0;
 
-    // DEV: media item currently shown (built via the debug menu). applyKey forces a remount per Apply.
-    const [mediaItem, setMediaItem] = useState<MediaItem>(PREVIEW_ITEMS.instagram_mixed_media);
-    const [applyKey, setApplyKey] = useState<number>(0);
-
-    // Round countdown (mock: ticks once from MOCK_ROUND_TIME; reset on next_round when wired).
-    const [timeLeft, setTimeLeft] = useState<number>(MOCK_ROUND_TIME);
+    // ---- Round timer (restarts each round) ----
+    const [timeLeft, setTimeLeft] = useState<number>(0);
     useEffect(() => {
+        if (!round) return;
+        setTimeLeft(round.roundTimeInSeconds);
         const id = setInterval(() => setTimeLeft((t) => (t > 0 ? t - 1 : 0)), 1000);
         return () => clearInterval(id);
-    }, []);
+    }, [round?.roundNumber, round?.roundTimeInSeconds]);
 
-    // Scoreboard is ranked; players list (guess targets) keeps room order.
-    const ranked = [...players].sort((a, b) => b.score - a.score);
+    // ---- Guessing ----
+    const [guessedUUID, setGuessedUUID] = useState<string | null>(null);
+    useEffect(() => {
+        setGuessedUUID(null)
+    }, [round?.roundNumber]); // reset each round
+    const locked = guessedUUID !== null || timeLeft === 0;
+
+    const submitGuess = (uuid: string) => {
+        if (locked) return;
+        getConnection()?.sendMessage({type: "submit_guess", guessedUUID: uuid});
+        setGuessedUUID(uuid);
+    };
+
+    // Submission confirmations arrive only while Game is mounted, so they live here.
+    useEffect(() => {
+        const subs = [
+            addListener("denied_submission", (msg) => {
+                setGuessedUUID(null);
+                push(`Guess rejected: ${msg.error}`, "error");
+            }),
+            addListener("confirm_submission", () => { /* guess accepted; stays locked */ }),
+        ];
+        return () => subs.forEach((unsub) => unsub());
+    }, [push]);
+
+    // ---- Round-end modal: opens when scores arrive, closes when the next round begins ----
+    const [showRoundEnd, setShowRoundEnd] = useState<boolean>(false);
+    const prevRoundRef = useRef<number | undefined>(round?.roundNumber);
+    useEffect(() => {
+        if (scoreState) setShowRoundEnd(true);
+    }, [scoreState]);
+    useEffect(() => {
+        // Only close on an actual round change (not the initial mount).
+        if (round?.roundNumber !== prevRoundRef.current) {
+            prevRoundRef.current = round?.roundNumber;
+            setShowRoundEnd(false);
+        }
+    }, [round?.roundNumber]);
+
+    const media = round?.media ?? null;
+    const isHost = roomState?.hostIsReceiver ?? false;
+
+    // ---- Scoreboard rows ----
+    const rows = scoreState
+        ? scoreState.players.map((p) => ({uuid: p.playerUUID, username: p.username, score: p.score, earned: p.earnedThisRound}))
+        : participants.map((p) => ({uuid: p.uuid, username: p.username, score: 0, earned: 0}));
+    const ranked = [...rows].sort((a, b) => b.score - a.score);
+
+    const gameOverRanked = gameOver ? [...gameOver.scores].sort((a, b) => b.score - a.score) : [];
 
     return (
         <div className="flex flex-row gap-4 items-center justify-center w-screen h-screen">
-            {/* ---- Left box: players as guess buttons (2 columns) ---- */}
+            {/* ---- Left box: guess targets (2 columns) ---- */}
             <GradientBorder {...gradientProps}>
                 <div className="app-box flex flex-col gap-3 p-5 w-[24vw] h-[90vh]">
                     <label className="text-xl">Players</label>
                     <div className="grid grid-cols-2 gap-2 overflow-y-auto flex-1 pr-1 content-start">
-                        {players.map((player) => (
+                        {participants.map((player) => (
                             <button
                                 key={player.uuid}
                                 className="btn"
-                                onClick={() => push(`Guessed ${player.username} (not wired yet)`, "info")}
+                                disabled={locked && guessedUUID !== player.uuid}
+                                style={guessedUUID === player.uuid ? {outline: `2px solid ${OWN_COLOR}`} : undefined}
+                                onClick={() => submitGuess(player.uuid)}
                             >
                                 <span className="break-all">{player.username}</span>
                             </button>
@@ -92,33 +120,40 @@ export function Game(): React.JSX.Element {
                 </div>
             </GradientBorder>
 
-            {/* ---- Middle box: video player (set up separately) ---- */}
+            {/* ---- Middle box: round media + timer ---- */}
             <GradientBorder {...gradientProps}>
                 <div className="app-box flex flex-col gap-3 p-5 w-[34vw] h-[90vh]">
                     <div className="grid grid-cols-3 items-center">
-                        <label className="text-xl">Round {MOCK_ROUND}/{MOCK_TOTAL_ROUNDS}</label>
+                        <label className="text-xl">Round {roundNumber}/{totalRounds}</label>
                         <span className="text-xl text-center flex items-center justify-center gap-1">
                             <span style={iconStyle}>timer</span>
                             {formatTime(timeLeft)}
                         </span>
                         <button className="btn justify-self-end" onClick={() => navigate("/menu")}>Leave Game</button>
                     </div>
-                    {/* The round media renderer. key forces a fresh remount on each Apply. */}
+
                     <div className="flex-1 min-h-0">
-                        <RoundMedia key={applyKey} item={mediaItem}/>
+                        {media ? (
+                            <RoundMedia key={`r-${roundNumber}`} item={media}/>
+                        ) : (
+                            <div className="widget h-full flex items-center justify-center text-[var(--text-muted)]">
+                                Waiting for round…
+                            </div>
+                        )}
                     </div>
 
-                    {/* DEV debug menu — remove once next_round is wired to the socket. */}
-                    <div className="flex justify-center">
-                        <MediaDebugMenu onApply={(item) => {
-                            setMediaItem(item);
-                            setApplyKey((k) => k + 1);
-                        }}/>
-                    </div>
+                    {/* Host can skip the current round. */}
+                    {isHost && (
+                        <div className="flex justify-center">
+                            <button className="btn" onClick={() => getConnection()?.sendMessage({type: "skip_round"})}>
+                                Skip round
+                            </button>
+                        </div>
+                    )}
                 </div>
             </GradientBorder>
 
-            {/* ---- Right box: scoreboard (1 column, own marked green) ---- */}
+            {/* ---- Right box: scoreboard ---- */}
             <GradientBorder {...gradientProps}>
                 <div className="app-box flex flex-col gap-3 p-5 w-[24vw] h-[90vh]">
                     <label className="text-xl">Scoreboard</label>
@@ -133,12 +168,78 @@ export function Game(): React.JSX.Element {
                                     <span className="text-[var(--text-muted)] mr-2">{index + 1}.</span>
                                     {player.username}
                                 </span>
-                                <span className="whitespace-nowrap">{player.score}</span>
+                                <AnimatedScore score={player.score} earned={player.earned}/>
                             </div>
                         ))}
                     </div>
                 </div>
             </GradientBorder>
+
+            {/* ---- Round-end modal: score ranking update between rounds ---- */}
+            <Dialog.Root open={showRoundEnd && gameOver === null}>
+                <Dialog.Portal>
+                    <Dialog.Overlay className="dialog-overlay"/>
+                    <Dialog.Content className="dialog-content" style={{minWidth: 360, maxHeight: "85vh", overflowY: "auto"}}>
+                        <Dialog.Title className="text-2xl text-center">Round over</Dialog.Title>
+                        <div className="flex flex-col gap-2">
+                            {ranked.map((player, index) => (
+                                <div
+                                    key={player.uuid}
+                                    className="user-entry"
+                                    style={{borderColor: player.uuid === ownUUID ? OWN_COLOR : DEFAULT_COLOR}}
+                                >
+                                    <span className="break-all">
+                                        <span className="text-[var(--text-muted)] mr-2">{index + 1}.</span>
+                                        {player.username}
+                                    </span>
+                                    <AnimatedScore score={player.score} earned={player.earned}/>
+                                </div>
+                            ))}
+                        </div>
+                        <span className="text-sm text-[var(--text-muted)] text-center">Waiting for next round…</span>
+                    </Dialog.Content>
+                </Dialog.Portal>
+            </Dialog.Root>
+
+            {/* ---- Game-over ranking modal (everyone) ---- */}
+            <Dialog.Root open={gameOver !== null}>
+                <Dialog.Portal>
+                    <Dialog.Overlay className="dialog-overlay"/>
+                    <Dialog.Content className="dialog-content" style={{minWidth: 360, maxHeight: "85vh", overflowY: "auto"}}>
+                        <Dialog.Title className="text-2xl text-center">
+                            {gameOver?.isWinner ? "You won! 🎉" : "Game over"}
+                        </Dialog.Title>
+                        <div className="flex flex-col gap-2">
+                            {gameOverRanked.map((entry, index) => (
+                                <div
+                                    key={entry.user}
+                                    className="user-entry"
+                                    style={{borderColor: entry.user === ownUUID ? OWN_COLOR : DEFAULT_COLOR}}
+                                >
+                                    <span className="break-all">
+                                        <span className="text-[var(--text-muted)] mr-2">{index + 1}.</span>
+                                        {entry.username}
+                                    </span>
+                                    <span className="whitespace-nowrap">{entry.score}</span>
+                                </div>
+                            ))}
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <button className="btn" onClick={() => {
+                                getConnection()?.sendMessage({
+                                    type:"leave_room"
+                                })
+                                navigate("/menu")
+                            }}>
+                                Leave game
+                            </button>
+                            <button className="btn" onClick={() => { navigate("/room") }}>
+                                Return to lobby
+                            </button>
+                        </div>
+                    </Dialog.Content>
+                </Dialog.Portal>
+            </Dialog.Root>
         </div>
     );
 }

@@ -221,6 +221,29 @@
   background: color-mix(in srgb, var(--surface-0) 80%, transparent);
 }
 
+/* ---- Scoreboard animated score ---- */
+.score-value {
+  position: relative;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.score-badge {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  margin-bottom: 2px;
+  color: #22c55e;
+  font-size: 0.8rem;
+  font-weight: 600;
+  animation: scoreBadgeFloat 1.6s ease-out forwards;
+}
+@keyframes scoreBadgeFloat {
+  0% { opacity: 0; transform: translateY(6px); }
+  20% { opacity: 1; transform: translateY(0); }
+  80% { opacity: 1; transform: translateY(-2px); }
+  100% { opacity: 0; transform: translateY(-8px); }
+}
+
 /* ---- Room: user list entries ---- */
 .user-entry {
   display: flex;

@@ -8,6 +8,7 @@ import {Room} from "./pages/Room.tsx";
 import {Game} from "./pages/Game.tsx";
 import {Upload} from "./pages/Upload.tsx";
 import {AccountSettings} from "./pages/AccountSettings.tsx";
+import {GameDataProvider} from "./provider/GameDataProvider.tsx";
 
 function App() {
     return (
@@ -15,12 +16,15 @@ function App() {
             <Route path="/" element={<Navigate to="/login" replace/>}/>
             <Route path="/login" element={<Login/>}/>
             <Route path="/register" element={<Register/>}/>
-            <Route path="/menu" element={<Menu/>}/>
-            <Route path="/settings" element={<Settings/>}/>
-            <Route path="/room" element={<Room/>}></Route>
-            <Route path={"/game"} element={<Game/>}></Route>
-            <Route path={"/settings/account"} element={<AccountSettings/>}></Route>
-            <Route path={"/settings/upload"} element={<Upload/>}></Route>
+            {/* Everything past auth lives under GameDataProvider so global game/room data persists. */}
+            <Route element={<GameDataProvider/>}>
+                <Route path="/menu" element={<Menu/>}/>
+                <Route path="/settings" element={<Settings/>}/>
+                <Route path="/room" element={<Room/>}/>
+                <Route path="/game" element={<Game/>}/>
+                <Route path="/settings/account" element={<AccountSettings/>}/>
+                <Route path="/settings/upload" element={<Upload/>}/>
+            </Route>
         </Routes>
     )
 }

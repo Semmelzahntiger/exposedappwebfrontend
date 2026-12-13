@@ -21,6 +21,17 @@ export default function Menu() {
     const joinRoom = () => {
         if (!isValidRoomCode(roomCode)) return;
         setLoading(true);
+        const connection = getConnection();
+        if (!connection) {
+            setLoading(false);
+        }
+        else {
+            connection.sendMessage({
+                type: "join_room",
+                code: roomCode
+            })
+            setLoading(false);
+        }
         setJoinOpen(false);
     };
 
@@ -45,7 +56,7 @@ export default function Menu() {
             })
         ]
         return () => listeners.forEach(close => close());
-    }, [navigate, push])
+    }, [navigate, push, roomCode])
 
     return (
         <GradientBorder colors={["#8b6dff", "#b9a7ff"]}
@@ -81,18 +92,20 @@ export default function Menu() {
 
                 <div className="flex flex-row justify-center gap-6 p-1 relative top-3/10 min-w-9/10 min-h-3/10">
                     <button className="btn flex min-w-1/2 items-center justify-center" onClick={() => {
+                        console.log("I was triggered")
                         getConnection()?.sendMessage({
                             type:"create_room"
                         });
                     }}>Create Room</button>
                     <button className="btn flex min-w-1/2 items-center justify-center"
-                            onClick={() => setJoinOpen(true)}>Join Room</button>
+                            onClick={() => {
+                                setJoinOpen(true);
+                                console.log("I was triggered")
+                            }}>Join Room</button>
                 </div>
 
 
             </div>
-
-            {/* Join Room modal */}
             <Dialog.Root open={joinOpen} onOpenChange={setJoinOpen}>
                 <Dialog.Portal>
                     <Dialog.Overlay className="dialog-overlay"/>
